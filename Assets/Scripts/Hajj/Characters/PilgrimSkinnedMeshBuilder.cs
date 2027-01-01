@@ -172,10 +172,14 @@ namespace Hajj.Characters
                 return TwoWeights(b0, t, b1, 1f - t);
             }
 
-            // 2. Bras gauche (X < leftArmX, Y au-dessus des hanches)
-            if (p.x < leftArmX + 0.03f && p.y > hipsY + 0.05f)
+            // Seuil vertical strict des bras (au niveau des aisselles/epaules)
+            // pour ne JAMAIS accrocher ni dechirer la robe/torse (50%-70% de la hauteur).
+            float armMinY = Mathf.Lerp(spineY, spine2Y, 0.72f);
+
+            // 2. Bras gauche (X < leftArmX, Y au-dessus des aisselles)
+            if (p.x < leftArmX + 0.02f && p.y > armMinY)
             {
-                float shoulderBlend = Mathf.InverseLerp(leftArmX + 0.03f, leftArmX - 0.06f, p.x);
+                float shoulderBlend = Mathf.InverseLerp(leftArmX + 0.02f, leftArmX - 0.06f, p.x);
                 if (p.x > leftArmX - 0.06f)
                 {
                     int torsoBone = leftShoulder >= 0 ? leftShoulder : (spine2 >= 0 ? spine2 : hips);
@@ -195,10 +199,10 @@ namespace Hajj.Characters
                 return TwoWeights(handBone, handT * 0.65f, foreBone, 1f - handT * 0.65f);
             }
 
-            // 3. Bras droit (X > rightArmX, Y au-dessus de la taille basse)
-            if (p.x > rightArmX - 0.03f && p.y > hipsY - 0.02f)
+            // 3. Bras droit (X > rightArmX, Y au-dessus des aisselles)
+            if (p.x > rightArmX - 0.02f && p.y > armMinY)
             {
-                float shoulderBlend = Mathf.InverseLerp(rightArmX - 0.03f, rightArmX + 0.06f, p.x);
+                float shoulderBlend = Mathf.InverseLerp(rightArmX - 0.02f, rightArmX + 0.06f, p.x);
                 if (p.x < rightArmX + 0.06f)
                 {
                     int torsoBone = rightShoulder >= 0 ? rightShoulder : (spine2 >= 0 ? spine2 : hips);

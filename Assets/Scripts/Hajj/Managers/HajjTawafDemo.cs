@@ -44,11 +44,11 @@ public class HajjTawafDemo : MonoBehaviour
     [SerializeField] private string raiseHandAnimatorTrigger = "RaiseHand";
 
     [Header("Simulation du tawaf")]
-    [SerializeField, Min(3)] private int targetPilgrimCount = 200;
-    [SerializeField, Min(1)] private int orbitLanes = 10;
+    [SerializeField, Min(3)] private int targetPilgrimCount = 65;
+    [SerializeField, Min(1)] private int orbitLanes = 5;
     [SerializeField, Min(1)] private int tawafLaps = 1;
     [SerializeField, Min(0.1f)] private float firstOrbitRadius = 7.4f;
-    [SerializeField, Min(0.1f)] private float laneSpacing = 1.02f;
+    [SerializeField, Min(0.1f)] private float laneSpacing = 1.8f;
     [SerializeField] private bool startCrowdWalkingImmediately = true;
     [SerializeField] private TawafPath tawafPath;
     [SerializeField, Min(0f)] private float conversationReturnDuration = 1.5f;
@@ -179,17 +179,18 @@ public class HajjTawafDemo : MonoBehaviour
 
         HajjCourtyardEnvironment courtyard = FindAnyObjectByType<HajjCourtyardEnvironment>();
         float minSafeRadius = courtyard != null ? courtyard.KaabaClearanceRadius : 7.4f;
-        orbitLanes = Mathf.Max(orbitLanes, 10);
-        targetPilgrimCount = Mathf.Max(targetPilgrimCount, 200);
-        firstOrbitRadius = Mathf.Max(minSafeRadius, 7.0f);
+        // 5 couloirs bien espaces et ~65 pelerins pour zero chevauchement et un FPS fluide
+        orbitLanes = 5;
+        targetPilgrimCount = 65;
+        firstOrbitRadius = Mathf.Max(minSafeRadius + 0.35f, 7.4f);
         if (courtyard != null && courtyard.UsingImportedMasjid && courtyard.SuggestedMaxOrbitRadius > firstOrbitRadius + 4f)
         {
             float fitSpacing = (courtyard.SuggestedMaxOrbitRadius - firstOrbitRadius) / Mathf.Max(1, orbitLanes - 1);
-            laneSpacing = Mathf.Clamp(Mathf.Min(laneSpacing, fitSpacing), 0.72f, 1.15f);
+            laneSpacing = Mathf.Clamp(fitSpacing, 1.55f, 2.25f);
         }
         else
         {
-            laneSpacing = Mathf.Clamp(laneSpacing, 0.95f, 1.25f);
+            laneSpacing = Mathf.Clamp(laneSpacing, 1.65f, 2.25f);
         }
 
         if (tawafPath != null)
@@ -206,6 +207,7 @@ public class HajjTawafDemo : MonoBehaviour
         PrepareSkinnedPilgrimRig(ref managerVisualPrefab, ref pilgrimVisualPrefab);
         ApplyFloorMaterial();
         _demoCamera = GetActiveModeCamera();
+        int initialPilgrimCount = pilgrims.Length;
         BuildCrowd();
         FrameDemoCamera();
 
@@ -229,13 +231,18 @@ public class HajjTawafDemo : MonoBehaviour
                 existingBody.enabled = false;
             }
 
-            if (pilgrimVisualPrefab == null)
+            // BuildCrowd() a deja ajoute le visuel aux pelerins >= initialPilgrimCount.
+            // Ne jamais appeler AddCharacterVisual deux fois (cela creait 2 hommes dans 1 seul !).
+            if (i < initialPilgrimCount)
             {
-                AddBodyParts(pilgrims[i], pilgrimMaterial, 1f, false);
-            }
-            else
-            {
-                AddCharacterVisual(pilgrims[i], pilgrimVisualPrefab, false);
+                if (pilgrimVisualPrefab == null)
+                {
+                    AddBodyParts(pilgrims[i], pilgrimMaterial, 1f, false);
+                }
+                else
+                {
+                    AddCharacterVisual(pilgrims[i], pilgrimVisualPrefab, false);
+                }
             }
 
             EnsurePilgrimCollider(pilgrims[i]);
@@ -414,7 +421,6 @@ public class HajjTawafDemo : MonoBehaviour
             }
         }
 
-        int peoplePerLane = Mathf.CeilToInt(pilgrims.Length / (float)orbitLanes);
         float elapsedOrbit = Mathf.Sign(orbitSpeedDegrees) * _orbitAngleTravelled;
 
         for (int i = 0; i < pilgrims.Length; i++)
@@ -428,31 +434,12 @@ public class HajjTawafDemo : MonoBehaviour
 
             Vector3 targetPosition = pilgrim.position;
             Quaternion targetRotation = pilgrim.rotation;
-            int lane = i % orbitLanes;
-            int positionInLane = i / orbitLanes;
             if (_pilgrimsWalking)
             {
-                float angularJitter = Mathf.Sin(i * 2.17f) * 3.5f;
-                float radialJitter = Mathf.Sin(i * 1.73f) * 0.14f;
-                float organicDrift = Mathf.Sin(Time.time * 0.35f + i * 1.13f) * 0.08f;
-                float angleDeg = positionInLane * 360f / peoplePerLane + angularJitter + elapsedOrbit;
-                float angle = angleDeg * Mathf.Deg2Rad;
-                float radius = firstOrbitRadius + lane * laneSpacing + radialJitter + organicDrift;
-                Vector3 offset = new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle));
-                Vector3 center = kaaba.position;
-
-                targetPosition = new Vector3(
-                    center.x + offset.x * radius,
-                    _initialHeights[i],
-                    center.z + offset.z * radius);
-
-                Vector3 tangent = new Vector3(Mathf.Cos(angle), 0f, -Mathf.Sin(angle));
-                tangent *= Mathf.Sign(orbitSpeedDegrees);
-                targetRotation = Quaternion.LookRotation(tangent, Vector3.up);
+                ComputeStaggeredOrbitPose(i, elapsedOrbit, out targetPosition, out targetRotation);
             }
 
-            float bob = _pilgrimsWalking ? Mathf.Abs(Mathf.Sin(Time.time * 2.4f + i * 0.7f)) * gentleBobHeight : 0f;
-            targetPosition.y = _initialHeights[i] + bob;
+            targetPosition.y = _initialHeights[i];
             SetPilgrimPose(pilgrim, targetPosition, targetRotation);
         }
 
@@ -848,32 +835,53 @@ public class HajjTawafDemo : MonoBehaviour
 
     private void GetOrbitPose(int index, float angleTravelled, out Vector3 position, out Quaternion rotation)
     {
-        if (tawafPath != null)
+        float elapsedOrbit = Mathf.Sign(orbitSpeedDegrees) * angleTravelled;
+        ComputeStaggeredOrbitPose(index, elapsedOrbit, out position, out rotation);
+    }
+
+    private void ComputeStaggeredOrbitPose(int index, float elapsedOrbitDeg, out Vector3 position, out Quaternion rotation)
+    {
+        int total = Mathf.Max(1, pilgrims.Length);
+        int lanes = Mathf.Max(1, orbitLanes);
+        int basePerLane = total / lanes;
+        int remainder = total % lanes;
+
+        // Repartit les pelerins de facon equilibree : couloirs interieurs legerement moins denses,
+        // couloirs exterieurs plus grands => espacement naturel sans aucun chevauchement
+        int lane = 0;
+        int positionInLane = 0;
+        int countInLane = 1;
+        int cursor = 0;
+        for (int l = 0; l < lanes; l++)
         {
-            tawafPath.GetOrbitPose(
-                index,
-                pilgrims.Length,
-                Mathf.Sign(orbitSpeedDegrees) * angleTravelled,
-                _initialHeights[index],
-                out position,
-                out rotation);
-            return;
+            int n = basePerLane + (l >= lanes - remainder ? 1 : 0);
+            if (index < cursor + n || l == lanes - 1)
+            {
+                lane = l;
+                positionInLane = Mathf.Max(0, index - cursor);
+                countInLane = Mathf.Max(1, n);
+                break;
+            }
+
+            cursor += n;
         }
 
-        int peoplePerLane = Mathf.CeilToInt(pilgrims.Length / (float)orbitLanes);
-        int lane = index % orbitLanes;
-        int positionInLane = index / orbitLanes;
-        float angle = (positionInLane * 360f / peoplePerLane +
-                       Mathf.Sign(orbitSpeedDegrees) * angleTravelled) * Mathf.Deg2Rad;
-        float radius = firstOrbitRadius + lane * laneSpacing;
+        // Decale les couloirs impairs d'un demi-pas pour que deux pelerins ne marchent jamais cote a cote
+        float staggerDeg = (lane % 2 == 1) ? (180f / countInLane) : 0f;
+        float angularJitter = Mathf.Sin(index * 2.17f) * 1.1f;
+        float radialJitter = Mathf.Sin(index * 1.73f) * 0.05f;
+        float angleDeg = positionInLane * (360f / countInLane) + staggerDeg + angularJitter + elapsedOrbitDeg;
+        float angle = angleDeg * Mathf.Deg2Rad;
+        float radius = firstOrbitRadius + lane * laneSpacing + radialJitter;
+
         Vector3 center = kaaba.position;
         Vector3 offset = new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle));
-        Vector3 tangent = new Vector3(Mathf.Cos(angle), 0f, -Mathf.Sin(angle));
-        tangent *= Mathf.Sign(orbitSpeedDegrees);
+        Vector3 tangent = new Vector3(Mathf.Cos(angle), 0f, -Mathf.Sin(angle)) * Mathf.Sign(orbitSpeedDegrees);
 
+        float y = (_initialHeights != null && index < _initialHeights.Length) ? _initialHeights[index] : 0f;
         position = new Vector3(
             center.x + offset.x * radius,
-            _initialHeights[index],
+            y,
             center.z + offset.z * radius);
         rotation = Quaternion.LookRotation(tangent, Vector3.up);
     }
@@ -939,7 +947,7 @@ public class HajjTawafDemo : MonoBehaviour
             GameObject person = new GameObject($"Tawaf Pilgrim {index:000}");
             person.transform.SetParent(parent, false);
             person.transform.position = kaaba.position;
-            person.transform.localScale = Vector3.one * UnityEngine.Random.Range(0.82f, 1.08f);
+            person.transform.localScale = Vector3.one;
 
             if (pilgrimVisualPrefab == null)
             {
@@ -1664,7 +1672,11 @@ public class HajjTawafDemo : MonoBehaviour
             return;
         }
 
-        Material robeMat = isManager ? _managerAccentMaterial : pilgrimMaterial;
+        Material robeMat = isManager
+            ? _managerAccentMaterial
+            : (_crowdMaterials != null && _crowdMaterials.Length > 0
+                ? _crowdMaterials[UnityEngine.Random.Range(0, _crowdMaterials.Length)]
+                : pilgrimMaterial);
         Material skinMat = _skinMaterial;
         for (int i = 0; i < renderers.Length; i++)
         {
